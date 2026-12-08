@@ -44,7 +44,7 @@ Bộ cài cài vào `C:\Program Files\Startup\`, gồm `startup-rust.exe` và `s
 Yêu cầu [Rust](https://rustup.rs/) (stable) và [WiX Toolset 5](https://wixtoolset.org/) nếu muốn đóng gói MSI.
 
 ```powershell
-git clone https://github.com/taitan7711/startup-rust.git
+git clone https://github.com/taitang7711/startup-rust.git
 cd startup-rust
 cargo build --release
 # Binary tại target\release\startup-rust.exe và startup-runner.exe
