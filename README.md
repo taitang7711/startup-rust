@@ -89,7 +89,7 @@ Kiểm tra bằng PowerShell: `Get-FileHash <tên file> -Algorithm SHA256`.
 | `installer/build-msi.ps1` | Script build release + MSI + ZIP + SHA-256 |
 | `docs/index.html` | Trang tải tĩnh (điểm vào download) |
 | `docs/shots/` | Ảnh chụp giao diện thật |
-| `2026-12-08-msi-release/` | Artifact đã build (MSI, ZIP, checksum) |
+| `release/` | Artifact đã build (MSI, ZIP, checksum) |
 
 ## License
 

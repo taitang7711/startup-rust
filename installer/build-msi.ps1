@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $Release = Join-Path $ProjectRoot 'target\release'
-$OutDir = Join-Path $ProjectRoot '2026-12-08-msi-release'
+$OutDir = Join-Path $ProjectRoot 'release'
 $InstallerDir = Join-Path $ProjectRoot 'installer'
 
 $MainExe = Join-Path $Release 'startup-rust.exe'
