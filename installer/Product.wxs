@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Startup Manager"
+           Manufacturer="Tai Tang"
+           Version="1.0.0"
+           UpgradeCode="B5BC5907-1420-4155-828B-73CE0D3A1EF4"
+           Language="1033"
+           Codepage="65001"
+           InstallerVersion="200"
+           Compressed="yes">
+    <SummaryInformation Description="Startup Manager - quan ly cac chuong trinh khoi dong cung Windows" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Startup Manager is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="MainIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="MainIcon" />
+    <Property Id="ARPPRODUCTNAME" Value="Startup Manager" />
+    <CustomAction Id="LaunchApplication" FileRef="MainExeFile" ExeCommand="" Execute="immediate" Impersonate="yes" Return="asyncNoWait" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Startup Manager">
+        <Component Id="MainExe" Guid="A3C028CD-5789-4EEA-93DF-79FC87D0B181">
+          <File Id="MainExeFile" Source="$(var.MainExePath)" Name="startup-rust.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="RunnerExe" Guid="D93DF0B1-DEFC-472A-9BDE-BC06B3CF0549">
+          <File Id="RunnerExeFile" Source="$(var.RunnerExePath)" Name="startup-runner.exe" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Startup Manager">
+        <Component Id="StartMenuShortcut" Guid="A9CADE0A-2793-4334-AFE1-207125893758">
+          <Shortcut Id="StartMenuExe" Name="Startup Manager" Description="Quan ly chuong trinh khoi dong Windows" Target="[INSTALLFOLDER]startup-rust.exe" WorkingDirectory="INSTALLFOLDER" Icon="MainIcon" />
+          <RemoveFolder Id="RemoveShortcutFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\StartupRust" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="EC2CB0D4-3FF5-4B65-9FDD-5B2C636E436C">
+        <Shortcut Id="DesktopShortcutExe" Name="Startup Manager" Description="Quan ly chuong trinh khoi dong Windows" Target="[INSTALLFOLDER]startup-rust.exe" WorkingDirectory="INSTALLFOLDER" Icon="MainIcon" />
+        <RegistryValue Root="HKCU" Key="Software\StartupRust" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="ProductFeature" Title="Startup Manager" Level="1">
+      <ComponentRef Id="MainExe" />
+      <ComponentRef Id="RunnerExe" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <InstallExecuteSequence>
+      <Custom Action="LaunchApplication" After="InstallFinalize" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

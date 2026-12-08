@@ -1,0 +1,25 @@
+[package]
+name = "startup-rust"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone Windows Startup Manager written in Rust"
+
+[lib]
+name = "startup_core"
+path = "src/startup.rs"
+
+[[bin]]
+name = "startup-rust"
+path = "src/main.rs"
+
+[[bin]]
+name = "startup-runner"
+path = "src/runner.rs"
+
+[[test]]
+name = "startup_manager_tests"
+path = "../test/startup_manager_tests.rs"
+
+[profile.release]
+opt-level = 2
+strip = true

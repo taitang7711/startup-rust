@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f6f8fb">
+<meta name="description" content="Trang tải Startup Manager — quản lý chương trình khởi động cùng Windows. Bộ cài MSI và bản portable.">
+<title>Tải Startup Manager</title>
+<style>
+  :root{color-scheme:light;--bg:#f6f8fb;--surface:#fff;--text:#182230;--muted:#697586;--line:#e0e6ee;--accent:#2563eb;--accent-dark:#1d4ed8;--accent-soft:#ebf2ff;--good:#16a34a;--good-soft:#dcfce7;--shadow:0 10px 30px rgba(24,34,48,.07)}
+  @media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1724;--surface:#162033;--text:#e8eef7;--muted:#9aabc0;--line:#2b3a52;--accent:#6ea8ff;--accent-dark:#93bfff;--accent-soft:#16294a;--good:#4ade80;--good-soft:#123a29;--shadow:0 10px 30px rgba(0,0,0,.25)}}
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+  @media (pointer:coarse){html{overscroll-behavior-y:none}}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
+  .skip{position:absolute;inset-inline-start:-9999px;top:0;background:var(--accent);color:#fff;padding:.6rem 1rem;border-radius:0 0 8px 0;z-index:10}
+  .skip:focus{inset-inline-start:0}
+  a{color:var(--accent)}
+  :focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:6px}
+  .wrap{max-inline-size:960px;margin-inline:auto;padding-inline:clamp(1rem,4vw,2rem)}
+  header{display:flex;align-items:center;gap:.75rem;padding-block:1.4rem;border-bottom:1px solid var(--line)}
+  .logo{inline-size:38px;block-size:38px;border-radius:10px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:1.1rem;flex:none}
+  header h1{font-size:1.05rem;margin:0;font-weight:700;letter-spacing:-.01em}
+  .tag{margin-inline-start:auto;font-size:.8rem;background:var(--accent-soft);color:var(--accent-dark);padding:.25rem .65rem;border-radius:99px;font-weight:600;white-space:nowrap}
+  main{padding-block:clamp(2rem,6vw,4rem)}
+  .hero{text-align:center;max-inline-size:720px;margin-inline:auto}
+  .hero h2{font-size:clamp(1.9rem,1.2rem + 3vw,3rem);line-height:1.15;letter-spacing:-.03em;text-wrap:balance;margin:.4rem 0 1rem}
+  .hero p{color:var(--muted);font-size:clamp(1rem,.95rem + .3vw,1.15rem);margin:0 0 1.8rem}
+  .actions{display:flex;gap:.85rem;justify-content:center;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:.55rem;min-block-size:48px;padding:.7rem 1.4rem;border-radius:12px;font-weight:700;font-size:1rem;text-decoration:none;border:1px solid transparent;transition:background-color .15s,transform .15s,border-color .15s;touch-action:manipulation}
+  .btn:hover{transform:translateY(-2px)}
+  .btn-primary{background:var(--accent);color:#fff;box-shadow:var(--shadow)}
+  .btn-primary:hover{background:var(--accent-dark)}
+  .btn-secondary{background:var(--surface);color:var(--text);border-color:var(--line)}
+  .btn-secondary:hover{border-color:var(--accent)}
+  .btn svg{inline-size:20px;block-size:20px;flex:none}
+  .note{font-size:.88rem;color:var(--muted);margin-top:1.1rem}
+  section{margin-top:clamp(2.5rem,6vw,4rem)}
+  h3{font-size:1.35rem;letter-spacing:-.02em;margin:0 0 1.1rem;text-wrap:balance}
+  .grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:1.15rem 1.25rem;box-shadow:var(--shadow)}
+  .card b{display:block;margin-bottom:.25rem}
+  .card span{color:var(--muted);font-size:.92rem}
+  .shots{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}
+  .shot{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+  .shot img{display:block;inline-size:100%;block-size:auto;aspect-ratio:1200/800;object-fit:cover;object-position:top left;background:var(--line)}
+  .shot figcaption{padding:.7rem 1rem;font-size:.88rem;color:var(--muted)}
+  .hash{display:flex;align-items:center;gap:.6rem;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:.6rem .6rem .6rem 1rem;margin-bottom:.7rem;flex-wrap:wrap}
+  .hash code{flex:1 1 320px;min-inline-size:0;overflow-wrap:anywhere;font-size:.85rem;font-variant-numeric:tabular-nums;color:var(--muted)}
+  .hash b{font-size:.85rem;white-space:nowrap}
+  .copy{position:relative;display:inline-flex;flex:none}
+  .copy-button{min-inline-size:32px;min-block-size:32px;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:8px;cursor:pointer;display:grid;place-items:center;transition:background-color .15s,border-color .15s}
+  .copy-button:hover{border-color:var(--accent);background:var(--accent-soft)}
+  .copy-button svg{inline-size:16px;block-size:16px}
+  .copy-button:not([data-copied]) svg.check{display:none}
+  .tip{position:absolute;inset-block-start:-1.9rem;inset-inline-end:0;background:var(--text);color:var(--bg);font-size:.75rem;padding:.15rem .5rem;border-radius:6px;opacity:0;pointer-events:none;transition:opacity .15s;white-space:nowrap}
+  .tip.show{opacity:1}
+  ol.steps{padding-inline-start:1.3rem;margin:0}
+  ol.steps li{margin-bottom:.6rem;color:var(--muted)}
+  ol.steps b{color:var(--text)}
+  footer{border-top:1px solid var(--line);margin-top:clamp(2.5rem,6vw,4rem);padding-block:1.5rem;color:var(--muted);font-size:.88rem;display:flex;gap:1rem;flex-wrap:wrap;justify-content:space-between}
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn,.copy-button,.tip{transition:none}.btn:hover{transform:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Bỏ qua phần điều hướng</a>
+<div class="wrap">
+<header>
+  <span class="logo" aria-hidden="true">▶</span>
+  <h1>Startup Manager</h1>
+  <span class="tag">Kho riêng tư</span>
+</header>
+
+<main id="main">
+  <div class="hero">
+    <h2>Quản lý mọi thứ khởi động cùng Windows</h2>
+    <p>Gộp Registry, thư mục Startup, Task Scheduler và Services vào một danh sách duy nhất. Bật, tắt, thêm, sửa — 모두 ngay trên một giao diện tiếng Việt gọn gàng. Viết bằng Rust thuần Win32, không cần runtime.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://github.com/taitan7711/startup-rust/releases/latest/download/StartupManager-1.0.0-x64.msi">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3"/></svg>
+        Tải bộ cài MSI
+      </a>
+      <a class="btn btn-secondary" href="https://github.com/taitan7711/startup-rust/releases/latest/download/StartupManager-1.0.0-portable.zip">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3"/></svg>
+        Tải bản portable
+      </a>
+    </div>
+    <p class="note">Vì kho ở chế độ riêng tư, GitHub sẽ yêu cầu đăng nhập tài khoản có quyền truy cập trước khi tải. Yêu cầu Windows 10/11 x64.</p>
+  </div>
+
+  <section aria-labelledby="features-title">
+    <h3 id="features-title">Có gì trong bộ cài</h3>
+    <div class="grid">
+      <div class="card"><b>4 nguồn trong 1 bảng</b><span>Run (HKCU/HKLM), thư mục Startup, tác vụ và dịch vụ — lọc theo từng nhóm.</span></div>
+      <div class="card"><b>Công tắc từng dòng</b><span>Bật/tắt ghi thẳng vào nguồn gốc, không cần mở Task Manager.</span></div>
+      <div class="card"><b>Nhật ký & log khởi động</b><span>Theo dõi thao tác và thu stdout/stderr của mục chạy lúc đăng nhập.</span></div>
+      <div class="card"><b>Chạy cùng Windows</b><span>Tự khởi động, thu nhỏ xuống khay hệ thống, cài một chạm qua MSI.</span></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="shots-title">
+    <h3 id="shots-title">Giao diện thật</h3>
+    <div class="shots">
+      <figure class="shot">
+        <a href="shots/giao-dien-chinh.png" target="_blank" rel="noopener"><img src="shots/giao-dien-chinh.png" width="1200" height="800" alt="Cửa sổ chính Startup Manager với danh sách mục khởi động và công tắc bật/tắt"></a>
+        <figcaption>Cửa sổ chính — thêm nhanh, lọc và bật/tắt từng mục.</figcaption>
+      </figure>
+      <figure class="shot">
+        <a href="shots/loc-4-nguon.png" target="_blank" rel="noopener"><img src="shots/loc-4-nguon.png" width="1186" height="793" loading="lazy" alt="Danh sách 160 mục với các chip lọc Run, Thư mục, Tác vụ, Dịch vụ"></a>
+        <figcaption>Lọc 4 nguồn khởi động, kể cả dịch vụ hệ thống.</figcaption>
+      </figure>
+      <figure class="shot">
+        <a href="shots/log-khoi-dong.png" target="_blank" rel="noopener"><img src="shots/log-khoi-dong.png" width="1184" height="761" loading="lazy" alt="Panel Log khởi động với nút Bật log, Mở, Xóa và nhật ký hoạt động"></a>
+        <figcaption>Log khởi động và nhật ký hoạt động theo thời gian thực.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section aria-labelledby="checksum-title">
+    <h3 id="checksum-title">Kiểm tra file tải xuống</h3>
+    <div class="hash">
+      <b>MSI</b>
+      <code id="hash-msi">C69C463B80D295278CF2EB912067BFE62286942A76548A23E570AC31CC17D5ED</code>
+      <span class="copy">
+        <button type="button" class="copy-button" command="--copy" commandfor="hash-msi" aria-label="Sao chép mã SHA-256 của file MSI">
+          <svg class="copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
+          <svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+        </button>
+        <span class="tip" role="status"></span>
+      </span>
+    </div>
+    <div class="hash">
+      <b>ZIP</b>
+      <code id="hash-zip">4664CD326C9B6D923021A993FC77B7ED968FE59DE8128E482203FEF3EC25D64F</code>
+      <span class="copy">
+        <button type="button" class="copy-button" command="--copy" commandfor="hash-zip" aria-label="Sao chép mã SHA-256 của file ZIP">
+          <svg class="copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
+          <svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+        </button>
+        <span class="tip" role="status"></span>
+      </span>
+    </div>
+    <p class="note">Kiểm tra trong PowerShell: <code>Get-FileHash tên-file -Algorithm SHA256</code>.</p>
+  </section>
+
+  <section aria-labelledby="install-title">
+    <h3 id="install-title">Cài đặt nhanh</h3>
+    <ol class="steps">
+      <li><b>Tải</b> bộ cài MSI (hoặc ZIP nếu muốn chạy không cài).</li>
+      <li><b>Mở file MSI</b>, nhấn Next → Install; khi Windows hỏi quyền Administrator thì chọn Yes.</li>
+      <li><b>Chạy ứng dụng</b> từ Desktop hoặc Start Menu → Startup Manager. Với ZIP, giải nén rồi chạy <code>startup-rust.exe</code>, giữ <code>startup-runner.exe</code> cùng thư mục.</li>
+    </ol>
+  </section>
+</main>
+
+<footer>
+  <span>Tác giả: Tài Tăng · Startup Manager 1.0.0</span>
+  <a href="https://github.com/taitan7711/startup-rust">Xem mã nguồn trên GitHub</a>
+</footer>
+</div>
+
+<script>
+(function(){
+  var timers = new WeakMap(), lastMessage = '';
+  function legacyCopy(text){
+    var previous = document.activeElement;
+    var field = document.createElement('textarea');
+    field.value = text; field.setAttribute('readonly','');
+    field.style.cssText = 'position:fixed;top:0;opacity:0';
+    document.body.appendChild(field); field.select();
+    try { return document.execCommand('copy'); }
+    finally { field.remove(); if (previous && previous.focus) previous.focus({preventScroll:true}); }
+  }
+  async function copy(button, target, command){
+    var text = target && (target.matches('input,textarea') ? target.value : target.innerText.trim());
+    if (!text) return;
+    var ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; }
+    catch(e){ ok = legacyCopy(text); }
+    report(button, ok);
+  }
+  function report(button, ok){
+    var tip = button.nextElementSibling;
+    clearTimeout(timers.get(button));
+    button.removeAttribute('data-copied'); button.removeAttribute('data-failed');
+    var message = ok ? 'Đã sao chép' : 'Sao chép thất bại';
+    if (message === lastMessage) message += '\u00A0';
+    lastMessage = message;
+    tip.textContent = ''; void button.offsetWidth;
+    button.setAttribute(ok ? 'data-copied' : 'data-failed','');
+    requestAnimationFrame(function(){ tip.textContent = message; tip.classList.add('show'); });
+    timers.set(button, setTimeout(function(){
+      button.removeAttribute('data-copied'); button.removeAttribute('data-failed');
+      tip.textContent = ''; tip.classList.remove('show');
+    }, 2000));
+  }
+  if ('CommandEvent' in window){
+    document.addEventListener('command', function(e){
+      if (e.command && e.command.indexOf('--copy') === 0) copy(e.source, e.target, e.command);
+    }, true);
+  } else {
+    document.addEventListener('click', function(e){
+      if (e.defaultPrevented) return;
+      var button = e.target.closest('button[command^="--copy"]');
+      if (!button) return;
+      var target = document.getElementById(button.getAttribute('commandfor'));
+      if (target) copy(button, target, button.getAttribute('command'));
+    });
+  }
+})();
+</script>
+</body>
+</html>
