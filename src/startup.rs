@@ -11,6 +11,12 @@ const HKCU: isize = 0x8000_0001usize as isize;
 const HKLM: isize = 0x8000_0002usize as isize;
 const RUN_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const SETTINGS_PATH: &str = "Software\\StartupRust";
+
+/// Đường dẫn registry đang dùng. Test đặt biến môi trường STARTUP_RUST_REG_PATH
+/// để không ghi vào key thật của người dùng.
+fn settings_path() -> String {
+    std::env::var("STARTUP_RUST_REG_PATH").unwrap_or_else(|_| SETTINGS_PATH.to_string())
+}
 const DISABLED_PATH: &str = "Software\\StartupRust\\Disabled";
 const KEY_READ: u32 = 0x0002_0019;
 const KEY_WRITE: u32 = 0x0002_0006;
@@ -1229,7 +1235,7 @@ pub fn enable_all() -> Result<String, String> {
 
 pub fn setting_get(name: &str) -> Option<u32> {
     unsafe {
-        let path = to_wide(SETTINGS_PATH);
+        let path = to_wide(&settings_path());
         let mut key = 0isize;
         if RegOpenKeyExW(HKCU, path.as_ptr(), 0, KEY_READ, &mut key) != 0 { return None; }
         let wide = to_wide(name);
@@ -1245,7 +1251,7 @@ pub fn setting_get(name: &str) -> Option<u32> {
 
 pub fn setting_set(name: &str, value: u32) -> Result<(), String> {
     unsafe {
-        let path = to_wide(SETTINGS_PATH);
+        let path = to_wide(&settings_path());
         let mut key = 0isize;
         if RegOpenKeyExW(HKCU, path.as_ptr(), 0, KEY_WRITE, &mut key) != 0 {
             if RegCreateKeyExW(HKCU, path.as_ptr(), 0, ptr::null(), 0, KEY_WRITE,
@@ -1263,7 +1269,7 @@ pub fn setting_set(name: &str, value: u32) -> Result<(), String> {
 
 pub fn setting_delete(name: &str) -> Result<(), String> {
     unsafe {
-        let path = to_wide(SETTINGS_PATH);
+        let path = to_wide(&settings_path());
         let mut key = 0isize;
         if RegOpenKeyExW(HKCU, path.as_ptr(), 0, KEY_WRITE, &mut key) != 0 {
             return Err("Khong mo duoc kho cai dat".to_string());
@@ -1273,6 +1279,270 @@ pub fn setting_delete(name: &str) -> Result<(), String> {
         RegCloseKey(key);
         if code == 0 { Ok(()) } else { Err(format!("RegDeleteValueW = {}", code)) }
     }
+}
+
+pub const SMB_CONFIG_VALUE: &str = "SmbConfigJson";
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum RetryUnit { Minute, Hour }
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SmbItem {
+    pub id: String,
+    pub enabled: bool,
+    pub local: String,
+    pub remote: String,
+    pub user: String,
+    pub pass: String,
+    pub persist: bool,
+    pub autorun: bool,
+    pub retry_count: u32,
+    pub retry_interval: u32,
+    pub retry_unit: RetryUnit,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SmbConfigFile {
+    version: u32,
+    items: Vec<SmbItem>,
+}
+
+pub fn smb_to_json(items: &[SmbItem]) -> String {
+    let config = SmbConfigFile { version: 1, items: items.to_vec() };
+    serde_json::to_string(&config).unwrap_or_else(|_| "{\"version\":1,\"items\":[]}".to_string())
+}
+
+pub fn smb_from_json(json: &str) -> Result<Vec<SmbItem>, String> {
+    let config: SmbConfigFile = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    Ok(config.items)
+}
+
+pub fn smb_load() -> Vec<SmbItem> {
+    match unsafe { read_reg_string(HKCU, &settings_path(), SMB_CONFIG_VALUE) } {
+        Some(json) => smb_from_json(&json).unwrap_or_default(),
+        None => Vec::new(),
+    }
+}
+
+pub fn smb_save(items: &[SmbItem]) -> Result<(), String> {
+    unsafe { write_reg_string(HKCU, &settings_path(), SMB_CONFIG_VALUE, &smb_to_json(items)) }
+}
+
+pub fn smb_entry_name(id: &str) -> String {
+    format!("StartupRustSmb-{}", id.replace('\\', "_").replace('/', "_"))
+}
+
+pub fn smb_sync_autorun(items: &[SmbItem]) -> Result<(), String> {
+    let wanted: Vec<String> = items.iter().filter(|i| i.autorun && i.enabled).map(|i| smb_entry_name(&i.id)).collect();
+    let existing: Vec<String> = list_entries().into_iter().map(|e| e.name).collect();
+    for name in &wanted {
+        if !existing.contains(name) {
+            let id = name.trim_start_matches("StartupRustSmb-");
+            let command = format!("\"{}\" --mount {}", runner_path(), id);
+            add_entry_for(name, &command, Scope::User)?;
+        }
+    }
+    for name in existing.iter().filter(|n| n.starts_with("StartupRustSmb-")) {
+        if !wanted.contains(name) {
+            remove_entry(name, Scope::User)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn smb_mount(item: &SmbItem) -> Result<(), String> {
+    use windows::Win32::Foundation::NO_ERROR;
+    use windows::Win32::NetworkManagement::WNet::{
+        WNetAddConnection2W, WNetCancelConnection2W, NETRESOURCEW, NET_CONNECT_FLAGS,
+        RESOURCETYPE_DISK, CONNECT_UPDATE_PROFILE,
+    };
+    let mut local_wide = to_wide(&item.local);
+    let mut remote_wide = to_wide(&item.remote);
+    let user_wide = to_wide(&item.user);
+    let pass_wide = to_wide(&item.pass);
+    let resource = NETRESOURCEW {
+        dwType: RESOURCETYPE_DISK,
+        lpLocalName: windows::core::PWSTR(local_wide.as_mut_ptr()),
+        lpRemoteName: windows::core::PWSTR(remote_wide.as_mut_ptr()),
+        ..Default::default()
+    };
+    unsafe {
+        let _ = WNetCancelConnection2W(
+            windows::core::PCWSTR(local_wide.as_ptr()),
+            NET_CONNECT_FLAGS(0), true,
+        );
+        let flags = if item.persist { CONNECT_UPDATE_PROFILE } else { NET_CONNECT_FLAGS(0) };
+        let code = WNetAddConnection2W(
+            &resource,
+            windows::core::PCWSTR(pass_wide.as_ptr()),
+            windows::core::PCWSTR(user_wide.as_ptr()),
+            flags,
+        );
+        if code == NO_ERROR { Ok(()) } else { Err(format!("{}", wnet_error_text(code.0 as i32))) }
+    }
+}
+
+pub fn wnet_error_text(code: i32) -> String {
+    let text = match code {
+        0 => "thành công",
+        5 => "máy chủ từ chối quyền truy cập (chạy app bằng quyền phù hợp hoặc kiểm tra chia sẻ)",
+        53 => "không tìm thấy đường dẫn mạng (sai IP/tên máy hoặc máy chủ tắt)",
+        67 => "tên chia sẻ không tồn tại trên máy chủ",
+        86 => "sai mật khẩu",
+        1219 => "máy đang có kết nối tới máy chủ này bằng tài khoản khác — hãy ngắt kết nối cũ trước",
+        1326 => "sai tài khoản hoặc mật khẩu (đăng nhập thất bại)",
+        1311 => "không có máy chủ đăng nhập nào trong mạng",
+        1200 => "tên đường dẫn mạng không hợp lệ (kiểm tra lại \\\\máy\\share)",
+        _ => "mã lỗi Windows",
+    };
+    format!("{} (mã {})", text, code)
+}
+
+/// Chạy tiến trình trong phiên của người dùng đang đăng nhập (không elevated).
+/// Cần thiết vì ổ đĩa map từ tiến trình elevated KHÔNG hiện trong Explorer.
+pub fn run_in_user_session(exe: &str, args: &str, timeout_ms: u32) -> Result<u32, String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_ALL_ACCESS,
+        TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        CreateProcessWithTokenW, GetExitCodeProcess, OpenProcess, OpenProcessToken,
+        WaitForSingleObject, CREATE_NO_WINDOW, LOGON_WITH_PROFILE, PROCESS_INFORMATION,
+        PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
+    };
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            .map_err(|e| format!("CreateToolhelp32Snapshot: {}", e))?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut pid = 0u32;
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let raw = from_wide(&entry.szExeFile);
+                let name = raw.split('\0').next().unwrap_or("");
+                if name.eq_ignore_ascii_case("explorer.exe") {
+                    pid = entry.th32ProcessID;
+                    break;
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() { break; }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+        if pid == 0 { return Err("Không tìm thấy explorer.exe của phiên người dùng".to_string()); }
+
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+            .map_err(|e| format!("OpenProcess: {}", e))?;
+        let mut token = HANDLE::default();
+        OpenProcessToken(process, TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY, &mut token)
+            .map_err(|e| format!("OpenProcessToken: {}", e))?;
+        let mut primary = HANDLE::default();
+        DuplicateTokenEx(token, TOKEN_ALL_ACCESS, None, SecurityImpersonation, TokenPrimary, &mut primary)
+            .map_err(|e| format!("DuplicateTokenEx: {}", e))?;
+
+        let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+        let mut pi = PROCESS_INFORMATION::default();
+        let exe_wide = to_wide(exe);
+        // lpCommandLine phải chứa cả argv[0], nếu không runner sẽ đọc args lệch 1 vị trí.
+        let mut cmd_wide = to_wide(&format!("\"{}\" {}", exe, args));
+        let started = CreateProcessWithTokenW(
+            primary, LOGON_WITH_PROFILE,
+            PCWSTR(exe_wide.as_ptr()), Some(PWSTR(cmd_wide.as_mut_ptr())),
+            CREATE_NO_WINDOW, None, PCWSTR::null(), &si, &mut pi,
+        );
+        if let Err(error) = started {
+            let _ = CloseHandle(primary);
+            let _ = CloseHandle(token);
+            let _ = CloseHandle(process);
+            return Err(format!("CreateProcessWithTokenW: {}", error));
+        }
+        let wait = WaitForSingleObject(pi.hProcess, timeout_ms);
+        let mut code = 1u32;
+        let _ = GetExitCodeProcess(pi.hProcess, &mut code);
+        let _ = CloseHandle(pi.hThread);
+        let _ = CloseHandle(pi.hProcess);
+        let _ = CloseHandle(primary);
+        let _ = CloseHandle(token);
+        let _ = CloseHandle(process);
+        if wait.0 == 0x0000_0102 {
+            return Err("Quá thời gian chờ tiến trình mount".to_string());
+        }
+        Ok(code)
+    }
+}
+
+pub fn is_elevated() -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token = windows::Win32::Foundation::HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut size = 0u32;
+        let ok = GetTokenInformation(
+            token, TokenElevation,
+            Some(&mut elevation as *mut _ as *mut core::ffi::c_void),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut size,
+        ).is_ok();
+        let _ = CloseHandle(token);
+        ok && elevation.TokenIsElevated != 0
+    }
+}
+
+/// Mount cho GUI: nếu app đang elevated thì nhờ runner (chạy trong phiên user)
+/// để ổ đĩa hiện trong Explorer; nếu không thì mount ngay trong tiến trình.
+pub fn smb_mount_for_ui(item: &SmbItem) -> Result<(), String> {
+    if !is_elevated() {
+        return smb_mount(item);
+    }
+    let runner = runner_path();
+    if !std::path::Path::new(&runner).exists() {
+        return Err(format!("Không thấy {} — hãy build cả startup-runner", runner));
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis()).unwrap_or(0);
+    let report = std::env::temp_dir().join(format!("startup-smb-{}.txt", stamp));
+    let _ = std::fs::remove_file(&report);
+    let args = format!("--mount \"{}\" --once --report \"{}\"", item.id, report.display());
+    let code = run_in_user_session(&runner, &args, 60_000)?;
+    let text = std::fs::read_to_string(&report).unwrap_or_default();
+    let _ = std::fs::remove_file(&report);
+    let trimmed = text.trim();
+    if trimmed.starts_with("OK") {
+        Ok(())
+    } else if trimmed.is_empty() {
+        Err(format!("Runner trả mã {} nhưng không ghi báo cáo", code))
+    } else {
+        Err(trimmed.to_string())
+    }
+}
+
+pub fn smb_mount_with_retry(item: &SmbItem) -> Result<(), String> {
+    let mut last = String::new();
+    let attempts = item.retry_count.max(1);
+    for n in 0..attempts {
+        match smb_mount(item) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = e,
+        }
+        if n + 1 < attempts {
+            let secs = item.retry_interval.max(1) * if item.retry_unit == RetryUnit::Hour { 3600 } else { 60 };
+            std::thread::sleep(std::time::Duration::from_secs(secs as u64));
+        }
+    }
+    Err(last)
 }
 
 pub fn sync_self(exe: &str, autorun: bool, minimized: bool) -> Option<String> {

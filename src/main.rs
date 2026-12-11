@@ -1,6 +1,7 @@
 //! Startup Manager — giao diện Rust thuần Win32/GDI, không phụ thuộc RAMMap.
 
 use startup_core as startup;
+use startup::{RetryUnit, SmbItem};
 
 use startup::Scope;
 use std::ffi::c_void;
@@ -31,6 +32,7 @@ const WM_LBUTTONUP: u32 = 0x0202;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_CAPTURECHANGED: u32 = 0x0215;
 const WM_RUN_DONE: u32 = 0x8001;
+const WM_SMB_DONE: u32 = 0x8003;
 const WM_TRAY: u32 = 0x8002;
 const WM_CLOSE: u32 = 0x0010;
 const WM_COMMAND: u32 = 0x0111;
@@ -107,6 +109,36 @@ const ID_TOGGLE_BASE: u16 = 700;
 const ID_CHECK_BASE: u16 = 900;
 const ID_EDIT_BASE: u16 = 1100;
 
+// --- SMB tab ---
+const ID_TAB_STARTUP: u16 = 1300;
+const ID_TAB_SMB: u16 = 1301;
+const ID_SMB_ADD: u16 = 1310;
+const ID_SMB_TEST: u16 = 1312;
+const ID_SMB_REMOVE: u16 = 1313;
+const ID_SMB_COPY: u16 = 1314;
+const ID_SMB_EXPORT: u16 = 1315;
+const ID_SMB_IMPORT: u16 = 1316;
+const ID_SMB_PASTE: u16 = 1317;
+const ID_SMB_SELECT_ALL: u16 = 1318;
+const ID_SMB_RETRY_COUNT: u16 = 1324;
+const ID_SMB_RETRY_INTERVAL: u16 = 1325;
+const ID_SMB_LOCAL: u16 = 1320;
+const ID_SMB_REMOTE: u16 = 1321;
+const ID_SMB_USER: u16 = 1322;
+const ID_SMB_PASS: u16 = 1323;
+const ID_SMB_ROW_BASE: u16 = 1330;
+const ID_SMB_ROW_END: u16 = 1359;
+const ID_SMB_TOGGLE_BASE: u16 = 1360;
+const ID_SMB_TOGGLE_END: u16 = 1389;
+const ID_SMB_CHECK_BASE: u16 = 1390;
+const ID_SMB_CHECK_END: u16 = 1419;
+const ID_SMB_EDIT_BASE: u16 = 1420;
+const ID_SMB_EDIT_END: u16 = 1449;
+const ID_SMB_AUTORUN_BASE: u16 = 1450;
+const ID_SMB_AUTORUN_END: u16 = 1479;
+const ID_SMB_TESTROW_BASE: u16 = 1480;
+const ID_SMB_TESTROW_END: u16 = 1509;
+
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     ((b & 0xFF) << 16) | ((g & 0xFF) << 8) | (r & 0xFF)
 }
@@ -139,6 +171,10 @@ struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Point { x: i32, y: i32 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Size { cx: i32, cy: i32 }
 
 #[derive(Clone, Copy)]
 struct Box2 { x: i32, y: i32, w: i32, h: i32 }
@@ -307,6 +343,7 @@ extern "system" {
     fn CreatePen(style: i32, width: i32, color: u32) -> isize;
     fn DeleteObject(object: isize) -> i32;
     fn SelectObject(hdc: Hdc, object: isize) -> isize;
+    fn GetTextExtentPoint32W(hdc: Hdc, text: *const u16, len: i32, size: *mut Size) -> i32;
     fn RoundRect(hdc: Hdc, left: i32, top: i32, right: i32, bottom: i32, width: i32, height: i32) -> i32;
     fn MoveToEx(hdc: Hdc, x: i32, y: i32, point: *mut Point) -> i32;
     fn LineTo(hdc: Hdc, x: i32, y: i32) -> i32;
@@ -401,14 +438,26 @@ struct Layout {
     runlog_card: Box2,
     runlog_body: Box2,
     log_card: Box2,
-    log_body: Box2,
+    tab_startup: Box2,
+    tab_smb: Box2,
+    smb_card: Box2,
+    smb_local: Box2,
+    smb_remote: Box2,
+    smb_user: Box2,
+    smb_pass: Box2,
+    smb_add: Box2,
+    smb_toolbar: Box2,
+    smb_retry_count: Box2,
+    smb_retry_interval: Box2,
+    smb_head: Box2,
+    smb_body: Box2,
 }
 
 fn compute_layout(w: i32, h: i32) -> Layout {
     let pad = 20;
     let gap = 16;
-    let header = Box2::new(0, 0, w, 68);
-    let top = 84;
+    let header = Box2::new(0, 0, w, 100);
+    let top = 116;
     let right_w = (if w >= 1240 { 348 } else { 312 }).min((w - 2 * pad - gap - 420).max(268));
     let left_w = (w - 2 * pad - gap - right_w).max(400);
     let left = Box2::new(pad, top, left_w, (h - top - pad).max(500));
@@ -420,7 +469,7 @@ fn compute_layout(w: i32, h: i32) -> Layout {
     let browse_button = Box2::new(path_field.right() + 10, path_field.y, 108, 40);
     // Thu hẹp ô tên khi cửa sổ hẹp để cả hàng nút không tràn sang cột phải.
     let fixed_after_name = 10 + 192 + 8 + 110 + 8 + 84;
-    let name_w = (inner - fixed_after_name).clamp(160, 240);
+    let name_w = (inner - fixed_after_name).max(160);
     let name_field = Box2::new(add_card.x + 16, add_card.y + 146, name_w, 40);
     let add_button = Box2::new(name_field.right() + 10, name_field.y, 192, 40);
     let test_button = Box2::new(add_button.right() + 8, name_field.y, 110, 40);
@@ -457,15 +506,29 @@ fn compute_layout(w: i32, h: i32) -> Layout {
         (runlog_card.h - 108).max(24));
     let log_card = Box2::new(right.x, runlog_card.bottom() + gap, right.w,
         (right.bottom() - runlog_card.bottom() - gap).max(120));
-    let log_body = Box2::new(log_card.x + 16, log_card.y + 46, log_card.w - 32,
-        (log_card.h - 58).max(40));
 
+    // SMB tab: card nhập liệu ở trái, danh sách cấu hình chiếm phần còn lại.
+    let tab_startup = Box2::new(pad, 54, 162, 34);
+    let tab_smb = Box2::new(tab_startup.right() + 8, tab_startup.y, 130, 34);
+    let smb_card = Box2::new(pad, top, left_w, 292);
+    let fw = (smb_card.w - 48) / 2;
+    let smb_local = Box2::new(smb_card.x + 16, smb_card.y + 66, fw, 36);
+    let smb_remote = Box2::new(smb_local.right() + 12, smb_local.y, fw, 36);
+    let smb_user = Box2::new(smb_card.x + 16, smb_card.y + 122, fw, 36);
+    let smb_pass = Box2::new(smb_user.right() + 12, smb_user.y, fw, 36);
+    let smb_retry_count = Box2::new(smb_card.x + 16, smb_card.y + 160, 150, 26);
+    let smb_retry_interval = Box2::new(smb_retry_count.right() + 10, smb_retry_count.y, 150, 26);
+    let smb_add = Box2::new(smb_card.x + 16, smb_card.y + 202, 150, 36);
+    let smb_toolbar = Box2::new(smb_add.right() + 10, smb_add.y, smb_card.w - 42 - smb_add.w, 36);
+    let smb_head = Box2::new(smb_card.x + 16, smb_card.y + 252, smb_card.w - 32, 22);
+    let smb_body = Box2::new(smb_card.x, smb_card.bottom() + gap, left_w, (h - smb_card.bottom() - gap - pad).max(180));
     Layout { header, add_card, path_field, browse_button, name_field, add_button,
         test_button, clear_button, hint, list_card, search_field, chip_all, chip_on,
         chip_off, source_all, source_run, source_folder, source_task, source_service,
         refresh_button, enable_all_button, head, body, footer, toggle_button,
         copy_button, auto_card, autorun_row, minimized_row, runlog_card, runlog_body,
-        log_card, log_body }
+    log_card, tab_startup, tab_smb, smb_card, smb_local, smb_remote, smb_user,
+    smb_pass, smb_retry_count, smb_retry_interval, smb_add, smb_toolbar, smb_head, smb_body }
 }
 
 
@@ -537,6 +600,15 @@ unsafe fn text_flags(hdc: Hdc, value: &str, area: Box2, font: Hfont, color: u32,
     let mut rect = area.to_native();
     DrawTextW(hdc, wide.as_ptr(), -1, &mut rect, align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | clip);
     SelectObject(hdc, old);
+}
+
+unsafe fn measure(hdc: Hdc, font: Hfont, value: &str) -> i32 {
+    let wide: Vec<u16> = value.encode_utf16().collect();
+    let old = SelectObject(hdc, font);
+    let mut size = Size::default();
+    GetTextExtentPoint32W(hdc, wide.as_ptr(), wide.len() as i32, &mut size);
+    SelectObject(hdc, old);
+    size.cx
 }
 
 unsafe fn text(hdc: Hdc, value: &str, area: Box2, font: Hfont, color: u32, align: u32) {
@@ -690,7 +762,20 @@ struct App {
     pressed: Option<u16>,
     hover: u16,
     copied_at: Option<Instant>,
+    tab: u8,
+    smb: Vec<SmbItem>,
+    smb_selected: Option<String>,
+    smb_checked: HashSet<String>,
+    smb_draft: SmbItem,
+    smb_field: u16,
+    smb_local_edit_hwnd: Hwnd,
+    smb_remote_edit_hwnd: Hwnd,
+    smb_user_edit_hwnd: Hwnd,
+    smb_pass_edit_hwnd: Hwnd,
+    smb_scroll: usize,
     busy: bool,
+    smb_busy: bool,
+    smb_edits_ready: bool,
     caret: bool,
     fonts: Fonts,
     status: String,
@@ -707,8 +792,12 @@ impl App {
             filter: 0, source_filter: 0, search: String::new(), logs: Vec::new(), runlog_lines: Vec::new(),
             ticks: 0, autorun, minimized,
             client_w: 1184, client_h: 761, hits: Vec::new(), pressed: None, hover: 0,
-            copied_at: None, busy: false, caret: true, fonts: Fonts::new(),
+            copied_at: None, busy: false, smb_busy: false, smb_edits_ready: false, caret: true, fonts: Fonts::new(),
             status: "Sẵn sàng".to_string(), status_bad: false,
+
+            tab: 0, smb: startup::smb_load(), smb_selected: None, smb_checked: HashSet::new(),
+            smb_draft: startup::SmbItem { id: String::new(), enabled: true, local: "X:".into(), remote: r"\\192.168.0.125\E".into(), user: "Administrator".into(), pass: String::new(), persist: true, autorun: true, retry_count: 3, retry_interval: 5, retry_unit: RetryUnit::Minute },
+    smb_field: 0, smb_scroll: 0, smb_local_edit_hwnd: 0, smb_remote_edit_hwnd: 0, smb_user_edit_hwnd: 0, smb_pass_edit_hwnd: 0,
         };
         app.push_log("SYS", "Sẵn sàng quản lý mục khởi động");
         if live {
@@ -718,6 +807,12 @@ impl App {
             }
         }
         app.refresh();
+        unsafe {
+            ShowWindow(app.smb_local_edit_hwnd, SW_HIDE);
+            ShowWindow(app.smb_remote_edit_hwnd, SW_HIDE);
+            ShowWindow(app.smb_user_edit_hwnd, SW_HIDE);
+            ShowWindow(app.smb_pass_edit_hwnd, SW_HIDE);
+        }
         app
     }
 
@@ -738,12 +833,36 @@ impl App {
                 SendMessageW(edit, EM_SETCUEBANNER, 0, wide.as_ptr() as isize);
             }
         }
+        // Ẩn cho tới khi mở tab SMB; giữ ES_AUTOHSCROLL, riêng mật khẩu thì che bằng ES_PASSWORD.
+        let smb_base = style & !0x1000_0000;
+        for (id, cue) in [(ID_SMB_LOCAL, "G:"), (ID_SMB_REMOTE, r"\\100.73.38.20\G"), (ID_SMB_USER, "taita"), (ID_SMB_PASS, "Mật khẩu")] {
+            let smb_styles = if id == ID_SMB_PASS { smb_base | 0x0020 } else { smb_base };
+            let edit = CreateWindowExW(0x0000_0200, class.as_ptr(), empty.as_ptr(), smb_styles,
+                0, 0, 0, 0, self.hwnd, id as isize, GetModuleHandleW(ptr::null()), ptr::null_mut());
+            if edit != 0 {
+                SendMessageW(edit, WM_SETFONT, self.fonts.small as usize, 1);
+                let wide = startup::to_wide(cue);
+                SendMessageW(edit, EM_SETCUEBANNER, 0, wide.as_ptr() as isize);
+            }
+            match id {
+                ID_SMB_LOCAL => self.smb_local_edit_hwnd = edit,
+                ID_SMB_REMOTE => self.smb_remote_edit_hwnd = edit,
+                ID_SMB_USER => self.smb_user_edit_hwnd = edit,
+                _ => self.smb_pass_edit_hwnd = edit,
+            }
+        }
+        self.sync_smb_edits();
+        self.smb_edits_ready = true;
         self.layout_native_edits();
     }
 
     unsafe fn layout_native_edits(&self) {
         let layout = compute_layout(self.client_w, self.client_h);
         for (edit, area) in [(self.command_edit, layout.path_field), (self.name_edit, layout.name_field)] {
+            if edit != 0 { MoveWindow(edit, area.x + 2, area.y + 2, area.w - 4, area.h - 4, 1); }
+        }
+        for (id, edit) in [(ID_SMB_LOCAL, self.smb_local_edit_hwnd), (ID_SMB_REMOTE, self.smb_remote_edit_hwnd), (ID_SMB_USER, self.smb_user_edit_hwnd), (ID_SMB_PASS, self.smb_pass_edit_hwnd)] {
+            let area = match id { ID_SMB_LOCAL => layout.smb_local, ID_SMB_REMOTE => layout.smb_remote, ID_SMB_USER => layout.smb_user, _ => layout.smb_pass };
             if edit != 0 { MoveWindow(edit, area.x + 2, area.y + 2, area.w - 4, area.h - 4, 1); }
         }
     }
@@ -1138,6 +1257,17 @@ impl App {
     }
 
     fn focused_rect(&self) -> Option<Rect> {
+        if self.tab == 1 && self.smb_field != 0 {
+            let layout = compute_layout(self.client_w, self.client_h);
+            let area = match self.smb_field {
+                ID_SMB_LOCAL => layout.smb_local,
+                ID_SMB_REMOTE => layout.smb_remote,
+                ID_SMB_USER => layout.smb_user,
+                ID_SMB_PASS => layout.smb_pass,
+                _ => return None,
+            };
+            return Some(area.to_native());
+        }
         let layout = compute_layout(self.client_w, self.client_h);
         let area = match self.field {
             ID_PATH => layout.path_field,
@@ -1365,14 +1495,23 @@ impl App {
     fn paint(&mut self, hdc: Hdc) {
         unsafe {
             self.hits.clear();
+            self.read_native_edits();
+            if self.tab == 1 { self.read_smb_edits(); }
             let layout = compute_layout(self.client_w, self.client_h);
             fill(hdc, Box2::new(0, 0, self.client_w, self.client_h), BG);
             self.paint_header(hdc, &layout);
-            self.paint_add(hdc, &layout);
-            self.paint_list(hdc, &layout);
-            self.paint_auto(hdc, &layout);
-            self.paint_runlog(hdc, &layout);
-            self.paint_log(hdc, &layout);
+            if self.tab == 0 {
+                self.paint_add(hdc, &layout);
+                self.paint_list(hdc, &layout);
+                self.paint_auto(hdc, &layout);
+                self.paint_runlog(hdc, &layout);
+                self.paint_log(hdc, &layout);
+            } else {
+                self.paint_smb(hdc, &layout);
+                let column = Box2::new(layout.log_card.x, layout.smb_card.y, layout.log_card.w,
+                    (layout.smb_body.bottom() - layout.smb_card.y).max(180));
+                self.paint_log_at(hdc, column);
+            }
         }
     }
 
@@ -1394,10 +1533,12 @@ impl App {
     unsafe fn paint_header(&mut self, hdc: Hdc, layout: &Layout) {
         icon(hdc, IconKind::Logo, 22, 18, 30, ACCENT);
         text(hdc, "Startup Manager", Box2::new(62, 12, 460, 30), self.fonts.title, TEXT, DT_LEFT);
-        text(hdc, "Quản lý chương trình khởi động cùng Windows", Box2::new(64, 42, 520, 18),
+        text(hdc, "Khởi động & ổ mạng SMB", Box2::new(300, 18, 300, 18),
             self.fonts.caption, MUTED, DT_LEFT);
         let pill = Box2::new(self.client_w - 356, 20, 336, 30);
         self.status_pill(hdc, pill);
+        self.chip(hdc, layout.tab_startup, ID_TAB_STARTUP, self.tab == 0, "Khởi động");
+        self.chip(hdc, layout.tab_smb, ID_TAB_SMB, self.tab == 1, "Ổ mạng (SMB)");
         fill(hdc, Box2::new(0, layout.header.bottom() - 1, self.client_w, 1), LINE);
     }
 
@@ -1490,6 +1631,160 @@ impl App {
         rounded(hdc, area, 16, bg, border);
         text(hdc, label, area, self.fonts.caption, ink, DT_CENTER);
         self.hits.push(Hit { id, area });
+    }
+
+    fn set_tab(&mut self, tab: u8) {
+        if self.tab == tab { return; }
+        self.tab = tab;
+        self.field = 0;
+        self.smb_field = 0;
+        unsafe {
+            ShowWindow(self.command_edit, SW_HIDE);
+            ShowWindow(self.name_edit, SW_HIDE);
+            for edit in [self.smb_local_edit_hwnd, self.smb_remote_edit_hwnd, self.smb_user_edit_hwnd, self.smb_pass_edit_hwnd] {
+                ShowWindow(edit, SW_HIDE);
+            }
+            if tab == 0 {
+                ShowWindow(self.command_edit, SW_SHOW);
+                ShowWindow(self.name_edit, SW_SHOW);
+            } else {
+                ShowWindow(self.smb_local_edit_hwnd, SW_SHOW);
+                ShowWindow(self.smb_remote_edit_hwnd, SW_SHOW);
+                ShowWindow(self.smb_user_edit_hwnd, SW_SHOW);
+                ShowWindow(self.smb_pass_edit_hwnd, SW_SHOW);
+            }
+            self.sync_native_edits();
+            self.sync_smb_edits();
+        }
+    }
+
+    unsafe fn smb_native_text(edit: Hwnd) -> String {
+        if edit == 0 { return String::new(); }
+        let mut buffer = vec![0u16; 4096];
+        let len = GetWindowTextW(edit, buffer.as_mut_ptr(), buffer.len() as i32).max(0) as usize;
+        String::from_utf16_lossy(&buffer[..len])
+    }
+
+    unsafe fn read_smb_edits(&mut self) {
+        if !self.smb_edits_ready { return; }
+        if self.smb_local_edit_hwnd != 0 { self.smb_draft.local = Self::smb_native_text(self.smb_local_edit_hwnd).trim().to_string(); }
+        if self.smb_remote_edit_hwnd != 0 { self.smb_draft.remote = Self::smb_native_text(self.smb_remote_edit_hwnd).trim().to_string(); }
+        if self.smb_user_edit_hwnd != 0 { self.smb_draft.user = Self::smb_native_text(self.smb_user_edit_hwnd).trim().to_string(); }
+        if self.smb_pass_edit_hwnd != 0 { self.smb_draft.pass = Self::smb_native_text(self.smb_pass_edit_hwnd); }
+        if let Some(id) = self.smb_selected.clone() {
+            if let Some(item) = self.smb.iter_mut().find(|item| item.id == id) {
+                if self.smb_local_edit_hwnd != 0 { item.local = Self::smb_native_text(self.smb_local_edit_hwnd).trim().to_string(); }
+                if self.smb_remote_edit_hwnd != 0 { item.remote = Self::smb_native_text(self.smb_remote_edit_hwnd).trim().to_string(); }
+                if self.smb_user_edit_hwnd != 0 { item.user = Self::smb_native_text(self.smb_user_edit_hwnd).trim().to_string(); }
+                if self.smb_pass_edit_hwnd != 0 { item.pass = Self::smb_native_text(self.smb_pass_edit_hwnd); }
+            }
+        }
+    }
+
+    unsafe fn sync_smb_edits(&self) {
+        let item = self.smb_selected.as_ref().and_then(|id| self.smb.iter().find(|i| &i.id == id)).unwrap_or(&self.smb_draft);
+        for (edit, value) in [(self.smb_local_edit_hwnd, item.local.as_str()), (self.smb_remote_edit_hwnd, item.remote.as_str()),
+                              (self.smb_user_edit_hwnd, item.user.as_str()), (self.smb_pass_edit_hwnd, item.pass.as_str())] {
+            if edit != 0 { SetWindowTextW(edit, startup::to_wide(value).as_ptr()); }
+        }
+    }
+
+    fn smb_persist(&mut self) {
+        if let Err(err) = startup::smb_save(&self.smb) {
+            self.push_log("ERR", &format!("Lưu cấu hình SMB: {}", err));
+            self.set_status(format!("Không lưu được cấu hình: {}", err), true);
+            return;
+        }
+        if let Err(err) = startup::smb_sync_autorun(&self.smb) {
+            self.push_log("ERR", &format!("Đồng bộ tự khởi động SMB: {}", err));
+        }
+    }
+
+    unsafe fn paint_smb(&mut self, hdc: Hdc, layout: &Layout) {
+        self.card(hdc, layout.smb_card);
+        let x = layout.smb_card.x + 16;
+        text(hdc, "Thêm cấu hình ổ mạng", Box2::new(x, layout.smb_card.y + 14, 300, 22), self.fonts.body, TEXT, DT_LEFT);
+        text(hdc, "Điền thông tin máy chia sẻ, rồi bấm Thêm / Lưu", Box2::new(x, layout.smb_card.y + 32, layout.smb_card.w - 32, 16),
+            self.fonts.caption, MUTED, DT_LEFT);
+        text(hdc, "Ổ local", Box2::new(layout.smb_local.x, layout.smb_local.y - 16, layout.smb_local.w, 14), self.fonts.caption, MUTED, DT_LEFT);
+        text(hdc, "Đường dẫn SMB", Box2::new(layout.smb_remote.x, layout.smb_remote.y - 16, layout.smb_remote.w, 14), self.fonts.caption, MUTED, DT_LEFT);
+        text(hdc, "Tài khoản", Box2::new(layout.smb_user.x, layout.smb_user.y - 16, layout.smb_user.w, 14), self.fonts.caption, MUTED, DT_LEFT);
+        text(hdc, "Mật khẩu", Box2::new(layout.smb_pass.x, layout.smb_pass.y - 16, layout.smb_pass.w, 14), self.fonts.caption, MUTED, DT_LEFT);
+        self.button(hdc, layout.smb_add, ID_SMB_ADD, Btn::Primary, IconKind::Plus,
+            if self.smb_selected.is_some() { "Lưu thay đổi" } else { "Thêm cấu hình" });
+        let retry = self.smb_draft.retry_count;
+        let unit = match self.smb_draft.retry_unit { RetryUnit::Minute => "phút", RetryUnit::Hour => "giờ" };
+        self.button(hdc, layout.smb_retry_count, ID_SMB_RETRY_COUNT, Btn::Secondary, IconKind::Refresh,
+            &format!("Thử lại {} lần", retry));
+        self.button(hdc, layout.smb_retry_interval, ID_SMB_RETRY_INTERVAL, Btn::Secondary, IconKind::Info,
+            &format!("Mỗi {} {}", self.smb_draft.retry_interval, unit));
+        let tools = [(ID_SMB_COPY, "Copy"), (ID_SMB_EXPORT, "Export"), (ID_SMB_IMPORT, "Import"),
+                     (ID_SMB_PASTE, "Dán"), (ID_SMB_TEST, "Thử"), (ID_SMB_REMOVE, "Xóa")];
+        let tool_w = (layout.smb_toolbar.w - 5 * 6) / tools.len() as i32;
+        for (n, (id, label)) in tools.iter().enumerate() {
+            let area = Box2::new(layout.smb_toolbar.x + (n as i32) * (tool_w + 6), layout.smb_toolbar.y, tool_w, layout.smb_toolbar.h);
+            self.button(hdc, area, *id, Btn::Secondary, IconKind::Copy, label);
+        }
+        self.chip(hdc, Box2::new(layout.smb_head.x, layout.smb_head.y, 120, layout.smb_head.h), ID_SMB_SELECT_ALL,
+            !self.smb.is_empty() && self.smb_checked.len() == self.smb.len(), "Chọn tất cả");
+        text(hdc, &format!("{} cấu hình", self.smb.len()), Box2::new(layout.smb_head.x + 130, layout.smb_head.y, 120, layout.smb_head.h),
+            self.fonts.caption, MUTED, DT_LEFT);
+        self.card(hdc, layout.smb_body);
+        let body = Box2::new(layout.smb_body.x + 10, layout.smb_body.y + 8, layout.smb_body.w - 20, layout.smb_body.h - 16);
+        let row_h = 58;
+        let visible = ((body.h / row_h).max(1)) as usize;
+        let max_scroll = self.smb.len().saturating_sub(visible);
+        if self.smb_scroll > max_scroll { self.smb_scroll = max_scroll; }
+        if self.smb.is_empty() {
+            text(hdc, "Chưa có cấu hình. Điền thông tin rồi bấm 'Thêm cấu hình'.", Box2::new(body.x + 8, body.y + 12, body.w - 16, 24),
+                self.fonts.small, MUTED, DT_LEFT);
+        }
+        for slot in 0..visible {
+            let at = self.smb_scroll + slot;
+            if at >= self.smb.len() { break; }
+            let row = Box2::new(body.x, body.y + slot as i32 * row_h, body.w, row_h - 4);
+            let row_id = ID_SMB_ROW_BASE + slot as u16;
+            let check_id = ID_SMB_CHECK_BASE + slot as u16;
+            let toggle_id = ID_SMB_TOGGLE_BASE + slot as u16;
+            let edit_id = ID_SMB_EDIT_BASE + slot as u16;
+            let autorun_id = ID_SMB_AUTORUN_BASE + slot as u16;
+            let test_row_id = ID_SMB_TESTROW_BASE + slot as u16;
+            let item = self.smb[at].clone();
+            let ink = if item.enabled { TEXT } else { MUTED };
+            if self.smb_selected.as_ref() == Some(&item.id) {
+                rounded(hdc, row, 8, SELECT, ACCENT_SOFT);
+            } else if self.hover == row_id {
+                rounded(hdc, row, 8, SOFT, SOFT);
+            }
+            self.hits.push(Hit { id: row_id, area: row });
+            let check_area = Box2::new(row.x + 6, row.y + 9, 18, 18);
+            let checked = self.smb_checked.contains(&item.id);
+            rounded_bw(hdc, check_area, 4, if checked { ACCENT } else { PANEL }, if checked { ACCENT } else { LINE }, 1);
+            if checked { icon(hdc, IconKind::Check, check_area.x + 2, check_area.y + 2, 14, ON_ACCENT); }
+            self.hits.push(Hit { id: check_id, area: check_area });
+            let switch_area = Box2::new(row.right() - 50, row.y + 11, 38, 22);
+            let edit_w = (measure(hdc, self.fonts.caption, "Sửa") + 20).max(42);
+            let edit_area = Box2::new(switch_area.x - 8 - edit_w, row.y + 7, edit_w, 22);
+            let test_w = (measure(hdc, self.fonts.caption, "Thử") + 22).max(46);
+            let test_area = Box2::new(edit_area.x - 6 - test_w, row.y + 7, test_w, 22);
+            let auto_label = if item.autorun { "Win+" } else { "Win" };
+            let auto_w = (measure(hdc, self.fonts.caption, "Win+") + 20).max(54);
+            let auto = Box2::new(test_area.x - 6 - auto_w, row.y + 7, auto_w, 22);
+            let label_w = (auto.x - (row.x + 30) - 10).max(80);
+            let label = if item.id.is_empty() { format!("{} → {}", item.local, item.remote) } else { item.id.clone() };
+            text(hdc, &label, Box2::new(row.x + 30, row.y + 2, label_w, 20), self.fonts.small, ink, DT_LEFT);
+            let retry = format!("{} → {} · {} · thử lại {} lần sau {} {}", item.local, item.remote, item.user,
+                item.retry_count, item.retry_interval, match item.retry_unit { RetryUnit::Minute => "phút", RetryUnit::Hour => "giờ" });
+            text(hdc, &retry, Box2::new(row.x + 30, row.y + 24, label_w, 16), self.fonts.caption, MUTED, DT_LEFT);
+            self.chip(hdc, auto, autorun_id, item.autorun, auto_label);
+            rounded(hdc, test_area, 6, if self.hover == test_row_id { HOVER_SOFT } else { SOFT }, LINE);
+            text(hdc, "Thử", test_area, self.fonts.caption, ACCENT, DT_CENTER);
+            self.hits.push(Hit { id: test_row_id, area: test_area });
+            rounded(hdc, edit_area, 6, if self.hover == edit_id { HOVER_SOFT } else { SOFT }, LINE);
+            text(hdc, "Sửa", edit_area, self.fonts.caption, ACCENT, DT_CENTER);
+            self.hits.push(Hit { id: edit_id, area: edit_area });
+            self.switch_control(hdc, switch_area, item.enabled, self.hover == toggle_id, toggle_id);
+        }
     }
 
     unsafe fn paint_list(&mut self, hdc: Hdc, layout: &Layout) {
@@ -1782,19 +2077,23 @@ impl App {
     }
 
     unsafe fn paint_log(&mut self, hdc: Hdc, layout: &Layout) {
-        self.card(hdc, layout.log_card);
-        let x = layout.log_card.x + 16;
-        let y = layout.log_card.y;
+        self.paint_log_at(hdc, layout.log_card);
+    }
+
+    unsafe fn paint_log_at(&mut self, hdc: Hdc, area: Box2) {
+        self.card(hdc, area);
+        let x = area.x + 16;
+        let y = area.y;
         text(hdc, "Nhật ký hoạt động", Box2::new(x, y + 12, 260, 22), self.fonts.body, TEXT, DT_LEFT);
-        let clear = Box2::new(layout.log_card.right() - 16 - 62, y + 11, 62, 26);
+        let clear = Box2::new(area.right() - 16 - 62, y + 11, 62, 26);
         let hovered = self.hover == ID_CLEAR_LOG;
         if hovered { rounded(hdc, clear, 6, SOFT, SOFT); }
         icon(hdc, IconKind::Clear, clear.x + 8, clear.y + 6, 14, MUTED);
         text(hdc, "Xóa", Box2::new(clear.x + 26, clear.y, 30, clear.h), self.fonts.caption, MUTED, DT_LEFT);
         self.hits.push(Hit { id: ID_CLEAR_LOG, area: clear });
-        fill(hdc, Box2::new(layout.log_card.x, y + 42, layout.log_card.w, 1), LINE);
+        fill(hdc, Box2::new(area.x, y + 42, area.w, 1), LINE);
 
-        let body = layout.log_body;
+        let body = Box2::new(area.x + 16, area.y + 52, area.w - 32, (area.h - 64).max(24));
         if self.logs.is_empty() {
             text(hdc, "Chưa có hoạt động.", Box2::new(body.x, body.y, body.w, 24),
                 self.fonts.caption, MUTED, DT_LEFT);
@@ -1895,6 +2194,83 @@ impl App {
 
     fn clicked(&mut self, id: u16) {
         match id {
+              ID_TAB_STARTUP => self.set_tab(0),
+              ID_TAB_SMB => self.set_tab(1),
+              ID_SMB_LOCAL | ID_SMB_REMOTE | ID_SMB_USER | ID_SMB_PASS => {
+                  self.smb_field = id;
+                  self.caret = true;
+              }
+              ID_SMB_RETRY_COUNT => {
+                  let next = if self.smb_draft.retry_count >= 9 { 1 } else { self.smb_draft.retry_count + 1 };
+                  self.smb_draft.retry_count = next;
+                  if let Some(id) = self.smb_selected.clone() {
+                      if let Some(item) = self.smb.iter_mut().find(|i| i.id == id) { item.retry_count = next; }
+                  }
+                  self.smb_persist();
+              }
+              ID_SMB_RETRY_INTERVAL => {
+                  let next = if self.smb_draft.retry_interval >= 60 { 1 } else { self.smb_draft.retry_interval * 2 };
+                  self.smb_draft.retry_interval = next;
+                  if next == 60 { self.smb_draft.retry_unit = RetryUnit::Hour; }
+                  if next == 1 { self.smb_draft.retry_unit = RetryUnit::Minute; }
+                  if let Some(id) = self.smb_selected.clone() {
+                      if let Some(item) = self.smb.iter_mut().find(|i| i.id == id) {
+                          item.retry_interval = next;
+                          item.retry_unit = self.smb_draft.retry_unit.clone();
+                      }
+                  }
+                  self.smb_persist();
+              }
+              ID_SMB_SELECT_ALL => {
+                  if self.smb_checked.len() == self.smb.len() { self.smb_checked.clear(); }
+                  else { self.smb_checked = self.smb.iter().map(|i| i.id.clone()).collect(); }
+              }
+              ID_SMB_ADD => self.smb_add_or_save(),
+              ID_SMB_TEST => self.smb_test_selected(),
+              ID_SMB_REMOVE => self.smb_remove_selected(),
+              ID_SMB_COPY => self.smb_copy_json(false),
+              ID_SMB_EXPORT => self.smb_copy_json(true),
+              ID_SMB_IMPORT => self.smb_import_json(),
+              ID_SMB_PASTE => self.smb_paste_clipboard(),
+              ID_SMB_ROW_BASE..=ID_SMB_ROW_END => {
+                let slot = (id - ID_SMB_ROW_BASE) as usize;
+                if let Some(item) = self.smb.get(self.smb_scroll + slot).cloned() {
+                    if self.smb_selected.as_deref() != Some(item.id.as_str()) {
+                        unsafe { self.read_smb_edits(); }
+                        self.smb_selected = Some(item.id);
+                        unsafe { self.sync_smb_edits(); }
+                    }
+                }
+            }
+            ID_SMB_CHECK_BASE..=ID_SMB_CHECK_END => {
+                  let slot = (id - ID_SMB_CHECK_BASE) as usize;
+                  if let Some(item) = self.smb.get(self.smb_scroll + slot).cloned() {
+                      if !self.smb_checked.remove(&item.id) { self.smb_checked.insert(item.id); }
+                  }
+              }
+              ID_SMB_AUTORUN_BASE..=ID_SMB_AUTORUN_END => {
+                  let slot = (id - ID_SMB_AUTORUN_BASE) as usize;
+                  if let Some(index) = self.smb.get_mut(self.smb_scroll + slot) {
+                      index.autorun = !index.autorun;
+                      self.smb_persist();
+                  }
+              }
+              ID_SMB_EDIT_BASE..=ID_SMB_EDIT_END => {
+                  let slot = (id - ID_SMB_EDIT_BASE) as usize;
+                  if let Some(item) = self.smb.get(self.smb_scroll + slot).cloned() {
+                      unsafe { self.read_smb_edits(); }
+                      self.smb_selected = Some(item.id);
+                      unsafe { self.sync_smb_edits(); }
+                  }
+              }
+            ID_SMB_TESTROW_BASE..=ID_SMB_TESTROW_END => {
+                let slot = (id - ID_SMB_TESTROW_BASE) as usize;
+                if let Some(item) = self.smb.get(self.smb_scroll + slot).cloned() {
+                    self.smb_selected = Some(item.id);
+                    unsafe { self.sync_smb_edits(); }
+                    self.smb_test_selected();
+                }
+            }
             ID_ADD => self.save_edit(),
             ID_TEST => self.run_test(),
             ID_CLEAR => {
@@ -1967,9 +2343,135 @@ impl App {
         }
     }
 
+    fn smb_add_or_save(&mut self) {
+        unsafe { self.read_smb_edits(); }
+        let draft = self.smb_draft.clone();
+        if draft.local.trim().is_empty() || draft.remote.trim().is_empty() {
+            self.set_status("Cần điền ổ local và đường dẫn SMB".to_string(), true);
+            return;
+        }
+        if draft.user.trim().is_empty() || draft.pass.trim().is_empty() {
+            self.set_status("Cần điền tài khoản và mật khẩu".to_string(), true);
+            return;
+        }
+        let id = if draft.id.trim().is_empty() {
+            format!("smb-{}-{}", draft.local.trim().trim_end_matches(':'), draft.remote.trim().trim_start_matches("\\").replace('\\', "-"))
+        } else { draft.id.clone() };
+        let item = SmbItem { id, ..draft.clone() };
+        if let Some(pos) = self.smb.iter().position(|i| i.id == item.id) { self.smb[pos] = item.clone(); }
+        else { self.smb.push(item.clone()); }
+        self.smb_selected = Some(item.id.clone());
+        self.smb_draft = item;
+        self.smb_persist();
+        self.set_status(format!("Đã lưu cấu hình {}", draft.local), false);
+        self.push_log("SMB", &format!("Đã lưu {} → {}", draft.local, draft.remote));
+    }
+
+    fn smb_test_selected(&mut self) {
+        if self.smb_selected.is_none() {
+            unsafe { self.read_smb_edits(); }
+            let draft = self.smb_draft.clone();
+            if draft.local.trim().is_empty() || draft.remote.trim().is_empty()
+                || draft.user.trim().is_empty() || draft.pass.trim().is_empty() {
+                self.set_status("Điền đủ ổ local, đường dẫn SMB, tài khoản và mật khẩu rồi thử lại".to_string(), true);
+                return;
+            }
+            self.smb_add_or_save();
+        }
+        let id = match self.smb_selected.clone() {
+            Some(id) => id,
+            None => { self.set_status("Chọn một cấu hình trong danh sách để chạy thử".to_string(), true); return; }
+        };
+        let item = match self.smb.iter().find(|i| i.id == id).cloned() { Some(i) => i, None => return };
+        if self.smb_busy {
+            self.set_status("Đang thử mount, vui lòng chờ kết quả trong nhật ký…".to_string(), false);
+            return;
+        }
+        if item.local.trim().is_empty() || item.remote.trim().is_empty() {
+            self.set_status("Cấu hình thiếu ổ local hoặc đường dẫn SMB".to_string(), true);
+            return;
+        }
+        self.smb_busy = true;
+        self.push_log("SMB", &format!("Chạy thử {} → {} (user {}, {}lần lỗi sẽ thử lại, chế độ thử chạy 1 lần)",
+            item.local, item.remote, item.user, item.retry_count));
+        self.set_status(format!("Đang thử mount {}…", item.local), false);
+        let hwnd = self.hwnd;
+        std::thread::spawn(move || {
+            let result = startup::smb_mount_for_ui(&item);
+            let payload = Box::new((item.local.clone(), item.remote.clone(), result));
+            let raw = Box::into_raw(payload);
+            unsafe { PostMessageW(hwnd, WM_SMB_DONE, 0, raw as isize); }
+        });
+    }
+
+    fn finish_smb_test(&mut self, lparam: isize) {
+        self.smb_busy = false;
+        let payload = unsafe { Box::from_raw(lparam as *mut (String, String, Result<(), String>)) };
+        let (local, remote, result) = *payload;
+        match result {
+            Ok(()) => {
+                self.push_log("SMB", &format!("Mount {} → {} THÀNH CÔNG", local, remote));
+                self.set_status(format!("Mount {} thành công", local), false);
+            }
+            Err(err) => {
+                self.push_log("ERR", &format!("Mount {} → {} THẤT BẠI: {}", local, remote, err));
+                self.set_status(format!("Mount thất bại: {}", err), true);
+            }
+        }
+    }
+
+    fn smb_remove_selected(&mut self) {
+        let id = match self.smb_selected.clone() { Some(id) => id, None => { self.set_status("Chọn một cấu hình để xóa".to_string(), true); return; } };
+        self.smb.retain(|i| i.id != id);
+        self.smb_checked.remove(&id);
+        self.smb_selected = None;
+        self.smb_draft = SmbItem { id: String::new(), enabled: true, local: "G:".into(), remote: r"\\100.73.38.20\G".into(), user: "taita".into(), pass: String::new(), persist: true, autorun: true, retry_count: 3, retry_interval: 5, retry_unit: RetryUnit::Minute };
+        unsafe { self.sync_smb_edits(); }
+        self.smb_persist();
+        self.set_status("Đã xóa cấu hình SMB".to_string(), false);
+    }
+
+    fn smb_selected_items(&self) -> Vec<SmbItem> {
+        if self.smb_checked.is_empty() { self.smb.clone() }
+        else { self.smb.iter().filter(|i| self.smb_checked.contains(&i.id)).cloned().collect() }
+    }
+
+    fn smb_copy_json(&mut self, _export: bool) {
+        let json = startup::smb_to_json(&self.smb_selected_items());
+        if startup::copy_to_clipboard(&json) {
+            self.set_status("Đã copy cấu hình SMB dạng JSON".to_string(), false);
+            self.push_log("SMB", "Đã copy JSON cấu hình");
+        } else { self.set_status("Không mở được clipboard".to_string(), true); }
+    }
+
+    fn smb_import_json(&mut self) {
+        let json = match startup::read_clipboard() { Some(value) => value, None => { self.set_status("Clipboard trống".to_string(), true); return; } };
+        let items = match startup::smb_from_json(&json) { Ok(items) => items, Err(err) => { self.set_status(format!("JSON không hợp lệ: {}", err), true); return; } };
+        let mut merged = self.smb.clone();
+        let mut added = 0usize;
+        for item in items {
+            if item.id.trim().is_empty() { continue; }
+            if let Some(pos) = merged.iter().position(|i| i.id == item.id) { merged[pos] = item; }
+            else { merged.push(item); added += 1; }
+        }
+        self.smb = merged;
+        self.smb_persist();
+        self.set_status(format!("Đã nhập {} cấu hình SMB", added), false);
+    }
+
+    fn smb_paste_clipboard(&mut self) {
+        let value = match startup::read_clipboard() { Some(value) => value, None => { self.set_status("Clipboard trống".to_string(), true); return; } };
+        let clean: String = value.chars().filter(|c| *c != '\r' && *c != '\n' && *c != '\0').collect();
+        if clean.is_empty() { return; }
+        self.smb_draft.remote = clean;
+        unsafe { self.sync_smb_edits(); }
+        self.set_status("Đã dán đường dẫn SMB".to_string(), false);
+    }
+
     fn type_char(&mut self, code: usize) {
         let ch = match char::from_u32(code as u32) { Some(value) => value, None => return };
         if ch.is_control() { return; }
+        if self.tab == 1 && self.smb_field != 0 { self.caret = true; return; }
         match self.field {
             ID_PATH => self.command.push(ch),
             ID_NAME => self.name.push(ch),
@@ -1980,6 +2482,7 @@ impl App {
     }
 
     fn backspace(&mut self) {
+        if self.tab == 1 && self.smb_field != 0 { self.caret = true; return; }
         match self.field {
             ID_PATH => { self.command.pop(); }
             ID_NAME => { self.name.pop(); }
@@ -1993,6 +2496,18 @@ impl App {
         let text = match startup::read_clipboard() { Some(value) => value, None => return };
         let clean: String = text.chars().filter(|ch| *ch != '\r' && *ch != '\n' && *ch != '\0').collect();
         if clean.is_empty() { return; }
+        if self.tab == 1 && self.smb_field != 0 {
+            let edit = match self.smb_field {
+                ID_SMB_LOCAL => self.smb_local_edit_hwnd,
+                ID_SMB_REMOTE => self.smb_remote_edit_hwnd,
+                ID_SMB_USER => self.smb_user_edit_hwnd,
+                ID_SMB_PASS => self.smb_pass_edit_hwnd,
+                _ => 0,
+            };
+            if edit != 0 { unsafe { SendMessageW(edit, 0x000C, 0, startup::to_wide(&clean).as_ptr() as isize); } }
+            self.caret = true;
+            return;
+        }
         match self.field {
             ID_PATH => self.command.push_str(&clean),
             ID_NAME => self.name.push_str(&clean),
@@ -2003,6 +2518,7 @@ impl App {
     }
 
     fn submit(&mut self) {
+        if self.tab == 1 && self.smb_field != 0 { self.smb_field = 0; return; }
         match self.field {
             ID_PATH | ID_NAME => self.save_edit(),
             ID_SEARCH => { self.field = 0; }
@@ -2025,6 +2541,12 @@ impl App {
     }
 
     fn wheel(&mut self, delta: i32) {
+        if self.tab == 1 {
+            let max_scroll = self.smb.len().saturating_sub(1);
+            let step = if delta > 0 { 1 } else { -1 };
+            self.smb_scroll = (self.smb_scroll as i32 + step).clamp(0, max_scroll as i32) as usize;
+            return;
+        }
         let rows = self.filtered().len();
         let visible = self.rows_visible() as usize;
         let max = rows.saturating_sub(visible) as i32;
@@ -2198,6 +2720,15 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, message: u32, wparam: usize, lpar
             if let Some(id) = pressed {
                 if id == hit {
                     if id == ID_BROWSE { open_dialog = true; }
+                    else if id >= ID_SMB_TOGGLE_BASE && id <= ID_SMB_TOGGLE_END {
+                        let slot = (id - ID_SMB_TOGGLE_BASE) as usize;
+                        with_app(|app| {
+                            if let Some(item) = app.smb.get_mut(app.smb_scroll + slot) {
+                                item.enabled = !item.enabled;
+                                app.smb_persist();
+                            }
+                        });
+                    }
                     else if id >= ID_TOGGLE_BASE && id < ID_CHECK_BASE {
                         let slot = (id - ID_TOGGLE_BASE) as usize;
                         if let Some(index) = with_app(|app| app.index_for_slot(slot)).unwrap_or(None) {
@@ -2305,6 +2836,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, message: u32, wparam: usize, lpar
             InvalidateRect(hwnd, ptr::null(), 0);
             return 0;
         }
+        WM_SMB_DONE => {
+            with_app(|app| app.finish_smb_test(lparam));
+            InvalidateRect(hwnd, ptr::null(), 0);
+            return 0;
+        }
         WM_DESTROY => {
             KillTimer(hwnd, 1);
             tray_remove(hwnd);
@@ -2331,6 +2867,13 @@ unsafe fn render_to_file(path: &str, width: i32, height: i32) -> bool {
     let mut app = App::new(0, false);
     app.client_w = width;
     app.client_h = height;
+    if std::env::args().any(|a| a == "--tab-smb") { app.set_tab(1); }
+    app.smb.push(SmbItem {
+        id: "gen-machine-G:".into(), enabled: true, local: "G:".into(),
+        remote: r"\\100.73.38.20\G".into(), user: "100.73.38.20\\taita".into(),
+        pass: "".into(), persist: true, autorun: true,
+        retry_count: 3, retry_interval: 5, retry_unit: RetryUnit::Minute,
+    });
     app.paint(dc);
 
     let image_size = (width as usize) * 4 * (height as usize);
@@ -2401,6 +2944,18 @@ fn selftest() -> i32 {
         "bố cục danh sách và chân trang hợp lệ");
     check!(narrow.source_service.right() <= narrow.list_card.right() - 16,
         "bố cục hẹp: hàng lọc nguồn không tràn thẻ");
+    // Tab SMB: card input, 6 toolbar buttons, retry controls and list must stay inside their cards.
+    let smb = compute_layout(1200, 800);
+    check!(smb.smb_card.right() <= smb.smb_card.x + smb.smb_card.w && smb.smb_card.w >= 400,
+        "SMB: thẻ nhập nằm trong khung trái (≥400px)");
+    check!(smb.smb_pass.bottom() <= smb.smb_card.bottom() - 8, "SMB: ô mật khẩu không tràn thẻ");
+    let tool_w = (smb.smb_toolbar.w - 5 * 6) / 6;
+    check!(tool_w >= 60, "SMB: 6 nút công cụ đủ rộng (≥60px)");
+    let retry_w = (smb.smb_retry_count.w.max(smb.smb_retry_interval.w)).min(smb.smb_toolbar.w);
+    check!(retry_w >= 60 && smb.smb_retry_interval.right() <= smb.smb_card.right() - 8,
+        "SMB: điều khiển retry nằm trong thẻ");
+    check!(smb.smb_body.h >= 120 && smb.smb_body.right() == smb.smb_card.right() && smb.smb_body.x == smb.smb_card.x,
+        "SMB: danh sách cấu hình khớp chiều ngang thẻ nhập");
     check!(normalize_label("a\nb\0c") == "abc", "làm sạch tên hiển thị");
 
     let marker = format!("RsStartupTest{}", std::process::id());
